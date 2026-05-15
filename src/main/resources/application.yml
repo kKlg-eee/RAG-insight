@@ -1,0 +1,55 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ai-search
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  datasource:
+    url: jdbc:h2:file:./data/aisearch
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+
+# ============================================================
+# DeepSeek（推理·云端API）+ 阿里百炼 Embedding（向量化·国内直连）
+# ============================================================
+langchain4j:
+  chat-model:
+    base-url: https://api.deepseek.com
+    api-key: ${DEEPSEEK_API_KEY}
+    model-name: deepseek-chat
+    temperature: 0.7
+    max-tokens: 2048
+  embedding-model:
+    base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api-key: ${DASHSCOPE_API_KEY}
+    model-name: text-embedding-v3
+
+# 文档处理配置
+document:
+  chunk:
+    max-size: 1000
+    overlap: 150
+  upload-dir: ./data/documents
+
+# 检索配置
+retrieval:
+  semantic:
+    top-k: 8
+  bm25:
+    top-k: 8
+  hybrid:
+    top-k: 8
+    rrf-constant: 60

@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能问答知识库</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+        .msg-enter { animation: fadeIn .3s ease; }
+        @keyframes fadeIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:translateY(0) } }
+        .dot-pulse { animation: pulse 1.4s infinite; }
+        .dot-pulse:nth-child(2) { animation-delay:.2s }
+        .dot-pulse:nth-child(3) { animation-delay:.4s }
+        @keyframes pulse { 0%,80%,100% { opacity:0 } 40% { opacity:1 } }
+        #sidebar { transition: transform .3s ease; }
+        @media (max-width: 768px) { #sidebar { position:fixed; z-index:50; left:0; top:0; bottom:0; transform:translateX(-100%); } #sidebar.open { transform:translateX(0); } }
+        .del-btn { opacity: 0.3; }
+        .doc-item:hover .del-btn { opacity: 1; }
+        @media (hover: none) { .del-btn { opacity: 1; } }
+    </style>
+</head>
+<body class="bg-gray-50 h-screen flex overflow-hidden">
+    <button id="sidebar-toggle" class="md:hidden fixed top-3 left-3 z-50 p-2 bg-white rounded-lg shadow border">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+
+    <aside id="sidebar" class="w-72 bg-white border-r flex flex-col shrink-0 md:relative md:translate-x-0">
+        <div class="p-4 border-b">
+            <h1 class="text-lg font-bold text-gray-800">AiSearch</h1>
+            <p class="text-xs text-gray-500">RAG 双通道混合检索</p>
+        </div>
+
+        <div class="p-3 border-b">
+            <form id="upload-form">
+                <label class="flex flex-col items-center justify-center gap-1 px-3 py-4 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-400 transition text-center text-xs text-gray-500">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <span id="file-label">点击上传文档</span>
+                    <span class="text-[10px] text-gray-400">PDF / Word / Excel / TXT / MD</span>
+                    <input type="file" id="file-input" accept=".pdf,.docx,.xlsx,.txt,.md" class="hidden" onchange="updateFileLabel()">
+                </label>
+                <button type="submit" class="mt-2 w-full px-3 py-1.5 bg-blue-600 text-white text-xs rounded-lg hover:bg-blue-700 transition disabled:opacity-50 font-medium">
+                    上传并索引
+                </button>
+            </form>
+            <div id="upload-status" class="hidden mt-2 text-xs"></div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-3">
+            <div class="flex items-center justify-between mb-2">
+                <h2 class="text-xs font-semibold text-gray-600 uppercase tracking-wide">文档库</h2>
+                <div class="flex gap-1">
+                    <button onclick="loadDocuments()" class="text-gray-400 hover:text-gray-600 transition p-0.5" title="刷新">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div id="doc-list" class="space-y-0.5">
+                <div class="text-center text-gray-400 text-xs py-4">暂无文档</div>
+            </div>
+        </div>
+
+        <div class="p-3 border-t space-y-2">
+            <label class="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+                <input type="checkbox" id="hybrid-toggle" checked class="rounded">
+                混合检索 (语义 + BM25)
+            </label>
+            <div class="flex gap-2">
+                <button onclick="openMemoryDialog()" class="flex-1 text-xs px-2 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-600 rounded transition">个人记忆</button>
+                <button onclick="clearMemory()" class="flex-1 text-xs px-2 py-1.5 bg-gray-100 hover:bg-gray-200 rounded transition">清除记忆</button>
+            </div>
+            <button onclick="clearAllDocs()" class="w-full text-xs px-2 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded transition">清空全部</button>
+        </div>
+    </aside>
+
+    <!-- 长期记忆弹窗 -->
+    <div id="memory-modal" class="fixed inset-0 z-[60] hidden bg-black/30 flex items-center justify-center" onclick="if(event.target===this)closeMemoryDialog()">
+        <div class="bg-white rounded-xl shadow-xl w-full max-w-md mx-4 max-h-[80vh] flex flex-col" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between px-5 py-3 border-b">
+                <h2 class="text-sm font-bold text-gray-800">个人记忆</h2>
+                <button onclick="closeMemoryDialog()" class="text-gray-400 hover:text-gray-600 text-lg leading-none">&times;</button>
+            </div>
+            <div class="p-4 border-b">
+                <div class="flex gap-2">
+                    <input id="memory-key" type="text" class="flex-1 px-3 py-1.5 border rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-purple-400" placeholder="标签（如：姓名、偏好）">
+                    <input id="memory-value" type="text" class="flex-[2] px-3 py-1.5 border rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-purple-400" placeholder="内容（如：张三、喜欢简洁回答）">
+                    <button onclick="saveMemory()" class="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-lg hover:bg-purple-700 transition font-medium">保存</button>
+                </div>
+            </div>
+            <div id="memory-list" class="flex-1 overflow-y-auto p-4 space-y-2">
+                <div class="text-center text-gray-400 text-xs py-4">暂无记忆</div>
+            </div>
+        </div>
+    </div>
+
+    <main class="flex-1 flex flex-col min-w-0">
+        <div id="messages" class="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
+            <div class="text-center text-gray-400 text-sm py-12" id="empty-hint">
+                <p class="text-lg mb-1">上传文档后开始提问</p>
+                <p class="text-xs">支持 PDF / Word / Excel / TXT / Markdown</p>
+            </div>
+        </div>
+
+        <div class="border-t bg-white p-3 md:p-4">
+            <form id="chat-form" class="flex gap-2 max-w-4xl mx-auto">
+                <input id="message-input" type="text" class="flex-1 px-4 py-2.5 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" placeholder="输入你的问题..." autocomplete="off">
+                <button type="submit" class="px-5 py-2.5 bg-blue-600 text-white text-sm rounded-xl hover:bg-blue-700 transition disabled:opacity-50 font-medium">
+                    发送
+                </button>
+            </form>
+        </div>
+    </main>
+
+    <script>
+        let sessionId = localStorage.getItem('sessionId') || '';
+
+        document.getElementById('sidebar-toggle').onclick = () => document.getElementById('sidebar').classList.toggle('open');
+
+        // === Chat ===
+        document.getElementById('chat-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const input = document.getElementById('message-input');
+            const message = input.value.trim();
+            if (!message) return;
+            input.value = '';
+
+            appendMessage('user', message);
+            const thinkingId = showThinking();
+            const useHybrid = document.getElementById('hybrid-toggle').checked;
+
+            try {
+                const res = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message, sessionId, useHybrid })
+                });
+                const data = await res.json();
+                removeThinking(thinkingId);
+                sessionId = data.sessionId;
+                localStorage.setItem('sessionId', sessionId);
+                const result = appendMessage('assistant', data.answer, true);
+                if (data.references && data.references.length > 0) {
+                    addReferences(result.div, data.references);
+                }
+                if (data.retrievalDetail) {
+                    addRetrievalDetail(result.div, data.retrievalDetail);
+                }
+            } catch (err) {
+                removeThinking(thinkingId);
+                appendMessage('assistant', '请求失败: ' + err.message);
+            }
+        });
+
+        // === Upload ===
+        document.getElementById('upload-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const fileInput = document.getElementById('file-input');
+            const file = fileInput.files[0];
+            if (!file) return;
+
+            const status = document.getElementById('upload-status');
+            status.className = 'mt-2 text-xs text-blue-600';
+            status.classList.remove('hidden');
+            status.textContent = '正在处理 ' + file.name + '...';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch('/api/documents/upload', { method: 'POST', body: formData });
+                if (res.ok) {
+                    const data = await res.json();
+                    status.className = 'mt-2 text-xs text-green-600';
+                    status.textContent = '✅ ' + file.name + ' 索引完成 (' + data.totalChunks + ' 块)';
+                    fileInput.value = '';
+                    document.getElementById('file-label').textContent = '点击上传文档';
+                    loadDocuments();
+                } else {
+                    const text = await res.text();
+                    status.className = 'mt-2 text-xs text-red-600';
+                    status.textContent = '❌ ' + (text.includes('<!doctype') ? '上传失败 (' + res.status + ')' : text);
+                }
+            } catch (err) {
+                status.className = 'mt-2 text-xs text-red-600';
+                status.textContent = '❌ 上传失败: ' + err.message;
+            }
+        });
+
+        // === Document management ===
+        async function loadDocuments() {
+            const container = document.getElementById('doc-list');
+            try {
+                const res = await fetch('/api/documents');
+                if (!res.ok) return;
+                const docs = await res.json();
+                if (!docs || docs.length === 0) {
+                    container.innerHTML = '<div class="text-center text-gray-400 text-xs py-4">暂无文档</div>';
+                    return;
+                }
+                container.innerHTML = docs.map(d => {
+                    const size = d.size > 1024 * 1024 ? (d.size / 1024 / 1024).toFixed(1) + ' MB' : (d.size / 1024).toFixed(0) + ' KB';
+                    const time = new Date(d.uploadTime).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+                    return '<div class="doc-item flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-50 text-xs">' +
+                        '<div class="min-w-0 flex-1">' +
+                        '<div class="truncate text-gray-700">' + escapeHtml(d.filename) + '</div>' +
+                        '<div class="text-[10px] text-gray-400">' + size + ' · ' + time + '</div>' +
+                        '</div>' +
+                        '<button onclick="deleteDoc(\'' + d.docId + '\')" class="del-btn ml-2 text-red-400 hover:text-red-600 transition" title="删除此文档">✕</button>' +
+                        '</div>';
+                }).join('');
+            } catch (e) {
+                container.innerHTML = '<div class="text-center text-red-400 text-xs py-4">加载失败</div>';
+            }
+        }
+
+        async function deleteDoc(docId) {
+            try {
+                const res = await fetch('/api/documents/' + docId, { method: 'DELETE' });
+                if (res.ok) {
+                    loadDocuments();
+                    appendMessage('assistant', '文档已删除');
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function clearAllDocs() {
+            if (!confirm('确定清空所有文档和索引？')) return;
+            try {
+                const res = await fetch('/api/documents', { method: 'DELETE' });
+                if (res.ok) {
+                    loadDocuments();
+                    appendMessage('assistant', '已清空所有文档和索引');
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function clearMemory() {
+            if (!sessionId) return;
+            try {
+                await fetch('/api/memory/' + sessionId, { method: 'DELETE' });
+                document.getElementById('messages').innerHTML = '<div class="text-center text-gray-400 text-sm py-12" id="empty-hint"><p class="text-lg mb-1">记忆已清除</p></div>';
+            } catch (e) { console.error(e); }
+        }
+
+        // === UI helpers ===
+        function appendMessage(role, content, hasDetail) {
+            const container = document.getElementById('messages');
+            const hint = document.getElementById('empty-hint');
+            if (hint) hint.remove();
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'msg-enter flex ' + (role === 'user' ? 'justify-end' : 'justify-start');
+
+            const inner = document.createElement('div');
+            inner.className = 'max-w-[85%] md:max-w-[70%] ' +
+                (role === 'user'
+                    ? 'bg-blue-600 text-white rounded-2xl rounded-br-sm'
+                    : 'bg-white border rounded-2xl rounded-bl-sm shadow-sm');
+
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap';
+            contentDiv.textContent = content || '';
+            inner.appendChild(contentDiv);
+
+            wrapper.appendChild(inner);
+            container.appendChild(wrapper);
+            container.scrollTop = container.scrollHeight;
+
+            return { div: inner, contentDiv: contentDiv };
+        }
+
+        function addReferences(parentDiv, references) {
+            if (!references || references.length === 0) return;
+            const refDiv = document.createElement('div');
+            refDiv.className = 'px-4 pb-2 text-xs text-gray-400 border-t pt-2';
+            refDiv.innerHTML = '<span class="font-medium">引用:</span> ' +
+                references.map(r => '<span class="inline-block bg-gray-100 rounded px-1.5 py-0.5 mr-1 mb-0.5">' + escapeHtml(r.source || '文档') + ' (' + r.score.toFixed(2) + ')</span>').join('');
+            parentDiv.appendChild(refDiv);
+        }
+
+        function addRetrievalDetail(parentDiv, detail) {
+            const toggleBtn = document.createElement('button');
+            toggleBtn.className = 'px-4 pb-1 pt-1 text-xs text-blue-500 hover:text-blue-700 block w-full text-left border-t';
+            toggleBtn.textContent = '▶ 检索详情';
+
+            const detailDiv = document.createElement('div');
+            detailDiv.className = 'hidden px-4 pb-2 text-xs text-gray-600 border-t overflow-y-auto';
+            detailDiv.style.maxHeight = '400px';
+
+            let html = '<div class="pt-2 space-y-2">';
+            if (detail.queryAfterRewrite) html += '<div><span class="font-medium">改写:</span> ' + escapeHtml(detail.queryAfterRewrite) + '</div>';
+
+            html += '<div><span class="font-medium text-green-700">语义检索 (' + (detail.semanticResults || []).length + ')</span></div>';
+            (detail.semanticResults || []).forEach(r => {
+                html += '<div class="pl-2 border-l-2 border-green-300 mb-1">[' + r.score.toFixed(4) + '] ' + escapeHtml(truncate(r.content, 80)) + '</div>';
+            });
+
+            html += '<div><span class="font-medium text-orange-700">BM25 (' + (detail.bm25Results || []).length + ')</span></div>';
+            (detail.bm25Results || []).forEach(r => {
+                html += '<div class="pl-2 border-l-2 border-orange-300 mb-1">[' + r.score.toFixed(4) + '] ' + escapeHtml(truncate(r.content, 80)) + '</div>';
+            });
+
+            html += '<div><span class="font-medium text-blue-700">RRF 融合 (' + (detail.hybridResults || []).length + ')</span></div>';
+            (detail.hybridResults || []).forEach(r => {
+                html += '<div class="pl-2 border-l-2 border-blue-300 mb-1">[' + r.score.toFixed(4) + '] ' + escapeHtml(truncate(r.content, 80)) + '</div>';
+            });
+
+            html += '</div>';
+            detailDiv.innerHTML = html;
+
+            toggleBtn.onclick = () => {
+                const hidden = detailDiv.classList.contains('hidden');
+                detailDiv.classList.toggle('hidden');
+                toggleBtn.textContent = hidden ? '▼ 收起详情' : '▶ 检索详情';
+            };
+
+            parentDiv.appendChild(toggleBtn);
+            parentDiv.appendChild(detailDiv);
+        }
+
+        function showThinking() {
+            const container = document.getElementById('messages');
+            const id = 'thinking-' + Date.now();
+            const div = document.createElement('div');
+            div.id = id;
+            div.className = 'msg-enter flex justify-start';
+            div.innerHTML = '<div class="bg-white border rounded-2xl rounded-bl-sm shadow-sm px-4 py-3"><div class="flex gap-1"><span class="dot-pulse w-2 h-2 bg-gray-400 rounded-full inline-block"></span><span class="dot-pulse w-2 h-2 bg-gray-400 rounded-full inline-block"></span><span class="dot-pulse w-2 h-2 bg-gray-400 rounded-full inline-block"></span></div></div>';
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+            return id;
+        }
+
+        function removeThinking(id) {
+            const el = document.getElementById(id);
+            if (el) el.remove();
+        }
+
+        function updateFileLabel() {
+            const input = document.getElementById('file-input');
+            document.getElementById('file-label').textContent = input.files[0] ? input.files[0].name : '点击上传文档';
+        }
+
+        function escapeHtml(text) {
+            const d = document.createElement('div');
+            d.textContent = text || '';
+            return d.innerHTML;
+        }
+
+        function truncate(text, max) {
+            if (!text) return '';
+            return text.length > max ? text.substring(0, max) + '...' : text;
+        }
+
+        // === Long-term Memory ===
+        function openMemoryDialog() {
+            if (!sessionId) {
+                appendMessage('assistant', '请先发送一条消息创建会话后再使用个人记忆');
+                return;
+            }
+            document.getElementById('memory-modal').classList.remove('hidden');
+            loadMemoryList();
+        }
+
+        function closeMemoryDialog() {
+            document.getElementById('memory-modal').classList.add('hidden');
+        }
+
+        async function loadMemoryList() {
+            const container = document.getElementById('memory-list');
+            if (!sessionId) return;
+            try {
+                const res = await fetch('/api/memory/' + sessionId + '/long-term');
+                if (!res.ok) return;
+                const data = await res.json();
+                const entries = Object.entries(data);
+                if (entries.length === 0) {
+                    container.innerHTML = '<div class="text-center text-gray-400 text-xs py-4">暂无记忆</div>';
+                    return;
+                }
+                container.innerHTML = entries.map(([key, value]) =>
+                    '<div class="flex items-start justify-between px-3 py-2 rounded-lg bg-gray-50 text-xs">' +
+                        '<div class="min-w-0 flex-1 pr-2">' +
+                            '<div class="font-medium text-gray-700">' + escapeHtml(key) + '</div>' +
+                            '<div class="text-gray-500 truncate">' + escapeHtml(value) + '</div>' +
+                        '</div>' +
+                        '<button onclick="deleteMemory(\'' + escapeAttr(key) + '\')" class="text-red-400 hover:text-red-600 transition shrink-0 pt-0.5" title="删除">✕</button>' +
+                    '</div>'
+                ).join('');
+            } catch (e) {
+                container.innerHTML = '<div class="text-center text-red-400 text-xs py-4">加载失败</div>';
+            }
+        }
+
+        async function saveMemory() {
+            const key = document.getElementById('memory-key').value.trim();
+            const value = document.getElementById('memory-value').value.trim();
+            if (!key || !value) {
+                appendMessage('assistant', '请填写标签和内容');
+                return;
+            }
+            try {
+                const res = await fetch('/api/memory/' + sessionId + '/long-term', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key, value })
+                });
+                if (res.ok) {
+                    document.getElementById('memory-key').value = '';
+                    document.getElementById('memory-value').value = '';
+                    loadMemoryList();
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function deleteMemory(key) {
+            try {
+                const res = await fetch('/api/memory/' + sessionId + '/long-term/' + encodeURIComponent(key), {
+                    method: 'DELETE'
+                });
+                if (res.ok) loadMemoryList();
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function escapeAttr(text) {
+            return (text || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        loadDocuments();
+    </script>
+</body>
+</html>
